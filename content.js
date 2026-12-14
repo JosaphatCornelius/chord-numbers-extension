@@ -18,6 +18,7 @@
   let detectedKey = null;
   let badge = null;
   let timer = null;
+  let paused = false;
   // text node -> { orig, out, chords }
   const store = new WeakMap();
 
@@ -48,8 +49,9 @@
     detectedKey = detectKey(all);
     const key = settings.key === 'auto' ? detectedKey : Number(settings.key);
 
+    const mode = paused ? 'off' : settings.mode;
     for (const { node, rec } of entries) {
-      const out = settings.mode !== 'off' && key != null ? convertText(rec.orig, key, settings.mode) : rec.orig;
+      const out = mode !== 'off' && key != null ? convertText(rec.orig, key, mode) : rec.orig;
       if (node.nodeValue !== out) node.nodeValue = out;
       rec.out = out;
       // UG: hover a converted chord to see its real name
@@ -65,7 +67,7 @@
   }
 
   function updateBadge(count, key) {
-    if (!count) { if (badge) badge.style.display = 'none'; return; }
+    if (!count || paused) { if (badge) badge.style.display = 'none'; return; }
     if (!badge) {
       badge = document.createElement('div');
       Object.assign(badge.style, {
@@ -92,7 +94,9 @@
     apply();
   });
   chrome.runtime.onMessage.addListener((msg, _sender, send) => {
-    if (msg && msg.type === 'getInfo') send({ detectedKey });
+    if (!msg) return;
+    if (msg.type === 'setPaused') { paused = !!msg.paused; apply(); }
+    if (msg.type === 'getInfo' || msg.type === 'setPaused') send({ detectedKey, paused });
   });
 
   new MutationObserver(schedule).observe(document.body, {

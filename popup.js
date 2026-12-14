@@ -4,6 +4,13 @@ const modeEl = document.getElementById('mode');
 const keyEl = document.getElementById('key');
 const statusEl = document.getElementById('status');
 
+const toggleEl = document.getElementById('toggle');
+
+function setToggleLabel(paused) {
+  toggleEl.textContent = paused ? 'Turn on again for this page' : 'Turn off for this page';
+  toggleEl.dataset.paused = paused ? '1' : '';
+}
+
 function fillKeys(detected) {
   keyEl.innerHTML = '';
   keyEl.add(new Option(detected == null ? 'Auto' : `Auto (detected: ${NAMES[detected]})`, 'auto'));
@@ -17,6 +24,7 @@ function refreshInfo() {
     chrome.tabs.sendMessage(tab.id, { type: 'getInfo' }, (res) => {
       if (chrome.runtime.lastError || !res) return;
       fillKeys(res.detectedKey);
+      setToggleLabel(res.paused);
     });
   });
 }
@@ -39,4 +47,16 @@ document.getElementById('inject').addEventListener('click', async () => {
   } catch (e) {
     statusEl.textContent = "Can't run on this page.";
   }
+});
+
+toggleEl.addEventListener('click', () => {
+  chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+    if (!tab) return;
+    const paused = !toggleEl.dataset.paused;
+    chrome.tabs.sendMessage(tab.id, { type: 'setPaused', paused }, (res) => {
+      if (chrome.runtime.lastError || !res) { statusEl.textContent = 'Not active on this page.'; return; }
+      statusEl.textContent = '';
+      setToggleLabel(res.paused);
+    });
+  });
 });
