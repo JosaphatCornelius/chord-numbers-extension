@@ -9,14 +9,16 @@
 
   // Everything after the root letter must look like a chord suffix. This is what
   // stops lyric words ("Dad", "Bed", "Amen") from being read as chords on plain-text sites.
-  const REST_OK = /^(?:maj|min|dim|aug|sus|add|alt|[mM]|°|ø|\+|-|\d+|[#b]|[()]|,)*$/;
+  const REST_OK = /^(?:maj|min|dim|aug|sus|add|alt|[mM]|°|ø|\+|-|\d+|\/\d+|[#b]|[()]|,)*$/;
 
   const pcOf = (letter, acc) =>
     (NOTE_PC[letter] + (acc === '#' ? 1 : acc === 'b' ? -1 : 0) + 12) % 12;
 
   // "F#m7/C#" -> { root: 6, rest: "m7", quality: "m", bass: 1 }
   function parseChord(name) {
-    const m = /^([A-G])([#b]?)([^/]*)(?:\/([A-G])([#b]?))?$/.exec(name);
+    // normalise typographic symbols some sites use: C♯m, B♭, CΔ7, C−7
+    name = name.replace(/♯/g, '#').replace(/♭/g, 'b').replace(/Δ/g, 'maj').replace(/−/g, '-');
+    const m = /^([A-G])([#b]?)((?:[^/]|\/\d)*)(?:\/([A-G])([#b]?))?$/.exec(name);
     if (!m || !REST_OK.test(m[3])) return null; // e.g. "N.C.", "Dad"
     const rest = m[3];
     let quality = 'M';
@@ -27,7 +29,7 @@
 
   // "7" right after a number is ambiguous ("57"), so superscript a leading digit run.
   const SUP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
-  const supIfDigit = (rest) => rest.replace(/^\d+/, (d) => [...d].map((x) => SUP[x]).join(''));
+  const supIfDigit = (rest) => rest.replace(/^\d+(?:\/\d+)?/, (d) => [...d].map((x) => SUP[x] || x).join(''));
 
   // mode: 'nashville' | 'roman'. key: pitch class 0-11 of the major key.
   function render(c, key, mode) {
