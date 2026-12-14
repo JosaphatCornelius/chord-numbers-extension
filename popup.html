@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { font: 14px system-ui, sans-serif; width: 250px; padding: 12px; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  select, button { width: 100%; padding: 5px; }
+  button { margin-top: 14px; cursor: pointer; }
+  small { color: #666; display: block; margin-top: 8px; }
+  #status { color: #b00; }
+</style>
+<label for="mode">Display</label>
+<select id="mode">
+  <option value="nashville">Numbers (1 4 5 6m)</option>
+  <option value="roman">Roman (I IV V vi)</option>
+  <option value="off">Chord names</option>
+</select>
+<label for="key">Key</label>
+<select id="key"></select>
+<button id="inject">Convert this page (other sites)</button>
+<small id="status"></small>
+<small>Runs automatically on Ultimate Guitar and JRChord. Use the button for any other chord site.</small>
+<script src="popup.js"></script>

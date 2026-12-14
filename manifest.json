@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Chord Numbers",
+  "version": "0.2.0",
+  "description": "Show chord sheets as Nashville numbers or Roman numerals so you can learn progressions, not chord names.",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "action": { "default_popup": "popup.html", "default_title": "Chord Numbers" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://tabs.ultimate-guitar.com/*",
+        "https://www.jrchord.com/*",
+        "https://jrchord.com/*"
+      ],
+      "js": ["theory.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
