@@ -1,6 +1,6 @@
 # chord-numbers-extension
 
-A browser extension that shows chord sheets as Nashville numbers or Roman numerals instead of chord names. I'm building it to get better at playing piano: learning progressions by number (1 4 5 6m) lets me play a song in any key and spot the same patterns across different songs, without leaning on chord names.
+A browser extension that shows chord sheets as Nashville numbers or Roman numerals instead of chord names. I'm building it to get better at playing guitar: learning progressions by number (1 4 5 6m) lets me play a song in any key and spot the same patterns across different songs, without leaning on chord names.
 
 ## Tech Stack
 
@@ -12,7 +12,7 @@ A browser extension that shows chord sheets as Nashville numbers or Roman numera
 
 ```bash
 # Clone the repository
-git clone https://github.com/JosaphatCornelius/chord-numbers-extension.git
+git clone https://github.com/yourusername/chord-numbers-extension.git
 cd chord-numbers-extension
 
 # No build step. Load the folder into your browser:
@@ -25,7 +25,7 @@ cd chord-numbers-extension
 
 ## Usage
 
-Open a chord page on Ultimate piano or JRChord and the chords convert automatically. For any other site, open the extension popup and click "Convert this page".
+Open a chord page on Ultimate Guitar, JRChord or Chordify and the chords convert automatically. For any other site, open the extension popup and click "Convert this page".
 
 Example, a song detected in the key of E:
 
@@ -36,7 +36,8 @@ After:   6m    4   1   2m    6m    5
 
 * Click the badge in the corner of the page to cycle between Numbers, Roman and original chord names.
 * Use the popup to pick the display style or override the detected key.
-* Hover a chord on Ultimate piano to see its real name.
+* Use "Turn off for this page" in the popup to pause conversion until you reload the page.
+* Hover a chord on Ultimate Guitar or Chordify to see its real name.
 
 The chord logic lives in `theory.js` and has no browser dependencies, so you can try it in Node:
 

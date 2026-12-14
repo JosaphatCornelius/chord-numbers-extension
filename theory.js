@@ -14,10 +14,22 @@
   const pcOf = (letter, acc) =>
     (NOTE_PC[letter] + (acc === '#' ? 1 : acc === 'b' ? -1 : 0) + 12) % 12;
 
+  // Map typographic variants to plain ASCII: ♯ ♭ Δ − and Chordify's sub/superscripts
+  // (Fₘ⁷ -> Fm7, A♭ᵐᵃʲ⁷ -> Abmaj7, Aˢᵘˢ⁴ -> Asus4).
+  const UNI = { 'Δ': 'maj' };
+  [
+    ['⁰¹²³⁴⁵⁶⁷⁸⁹', '0123456789'],
+    ['₀₁₂₃₄₅₆₇₈₉', '0123456789'],
+    ['⁺₊', '++'], ['⁻₋−', '---'], ['⁽₍', '(('], ['⁾₎', '))'],
+    ['ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ', 'abcdefghijklmnoprstuvwxyz'],
+    ['ₐₑₒₓₕₖₗₘₙₚₛₜ', 'aeoxhklmnpst'],
+    ['♯♭', '#b']
+  ].forEach(([from, to]) => [...from].forEach((ch, i) => (UNI[ch] = to[i])));
+  const normalizeChordText = (s) => s.replace(/[^\x00-\x7F]/g, (ch) => (ch in UNI ? UNI[ch] : ch));
+
   // "F#m7/C#" -> { root: 6, rest: "m7", quality: "m", bass: 1 }
   function parseChord(name) {
-    // normalise typographic symbols some sites use: C♯m, B♭, CΔ7, C−7
-    name = name.replace(/♯/g, '#').replace(/♭/g, 'b').replace(/Δ/g, 'maj').replace(/−/g, '-');
+    name = normalizeChordText(name);
     const m = /^([A-G])([#b]?)((?:[^/]|\/\d)*)(?:\/([A-G])([#b]?))?$/.exec(name);
     if (!m || !REST_OK.test(m[3])) return null; // e.g. "N.C.", "Dad"
     const rest = m[3];
