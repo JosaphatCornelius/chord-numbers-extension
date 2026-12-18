@@ -36,7 +36,8 @@
     let quality = 'M';
     if (/^(dim|°|ø)/.test(rest)) quality = 'd';
     else if (/^(m(?!aj)|min|-)/.test(rest)) quality = 'm';
-    return { root: pcOf(m[1], m[2]), rest, quality, bass: m[4] ? pcOf(m[4], m[5]) : null };
+    const dominant = quality === 'M' && /^(7|9|11|13)/.test(rest); // C7, G13, E7b9, D9sus4 ...
+    return { root: pcOf(m[1], m[2]), rest, quality, dominant, bass: m[4] ? pcOf(m[4], m[5]) : null };
   }
 
   // "7" right after a number is ambiguous ("57"), so superscript a leading digit run.
@@ -63,28 +64,128 @@
     return out;
   }
 
-  // Guess the major key (relative minors map to their relative major, the usual
-  // Nashville convention: Am F C G -> 6m 4 1 5 in C).
+  // ---- key detection ------------------------------------------------------------
+  const isTonic = (c, k) => {
+    const iv = (c.root - k + 12) % 12;
+    return (iv === 0 && c.quality === 'M') || (iv === 9 && c.quality === 'm');
+  };
+
+  // How well chord c fits major key k (higher = better). Shared by whole-song and
+  // per-section detection. Relative minors map to their relative major, the usual
+  // Nashville convention: Am F C G -> 6m 4 1 5 in C.
+  //
+  // Chords that are *intentionally* borrowed are not evidence of a different key, so they
+  // score close to neutral instead of as mistakes: secondary dominants, tritone subs,
+  // passing diminished chords, and modal interchange (chords from the parallel minor).
+  function chordFit(c, k) {
+    const iv = (c.root - k + 12) % 12;
+    let s;
+    if (DIATONIC.some(([i, q]) => i === iv && (q === c.quality || (q === 'd' && c.quality === 'm')))) s = 1;
+    else if (c.dominant && (iv === 2 || iv === 4 || iv === 9 || iv === 11)) s = 0.5; // V/V, V/vi, V/ii, V/iii
+    else if (c.dominant && iv === 1) s = 0;                                          // tritone sub of V
+    else if (c.quality === 'M' && iv === 4) s = 0.5;                                 // E -> Am (7th left off)
+    else if (c.quality === 'M' && iv === 2) s = 0.25;                                // D -> G
+    else if (c.quality === 'M' && (iv === 3 || iv === 8 || iv === 10)) s = 0;       // bIII, bVI, bVII
+    else if (c.quality === 'm' && iv === 5) s = 0;                                   // iv minor (Fm in C)
+    else if (c.quality === 'd') s = 0;                                               // passing diminished
+    else s = -0.5;
+    return s + (isTonic(c, k) ? 0.5 : 0); // a chord that IS the tonic is real evidence
+  }
+
   function detectKey(chords) {
     if (!chords.length) return null;
     let best = null, bestScore = -Infinity;
     for (let k = 0; k < 12; k++) {
       let score = 0;
-      const isTonic = (c) => {
-        const iv = (c.root - k + 12) % 12;
-        return (iv === 0 && c.quality === 'M') || (iv === 9 && c.quality === 'm');
-      };
-      for (const c of chords) {
-        const iv = (c.root - k + 12) % 12;
-        const fits = DIATONIC.some(([i, q]) => i === iv && (q === c.quality || (q === 'd' && c.quality === 'm')));
-        score += fits ? 1 : -0.5;
-        if (isTonic(c)) score += 0.25;
-      }
-      if (isTonic(chords[0])) score += 1.5;
-      if (isTonic(chords[chords.length - 1])) score += 1.5;
+      for (const c of chords) score += chordFit(c, k);
+      if (isTonic(chords[0], k)) score += 1.5;
+      if (isTonic(chords[chords.length - 1], k)) score += 1.5;
       if (score > bestScore) { bestScore = score; best = k; }
     }
     return best;
+  }
+
+  // Sensitivity 1..10 -> cost of switching key. Higher sensitivity = cheaper switch.
+  const switchPenalty = (sens) => 7.5 - 0.5 * sens;
+  const MIN_SEGMENT_EVENTS = 3; // a "key" lasting fewer chord changes than this is noise
+  // Songs tend to start on the tonic, but a short final section often just stops mid-loop,
+  // so the "ends on the tonic" hint is much weaker here than in whole-song detectKey.
+  const SEG_START_BONUS = 1.0, SEG_END_BONUS = 0.5;
+
+  const sameChord = (a, b) => a.root === b.root && a.rest === b.rest && a.bass === b.bass;
+
+  // Split a song's chords (in order) into key regions.
+  // Viterbi over the 12 major keys: every chord scores how well it fits the current key,
+  // and changing key costs switchPenalty(sensitivity). Sensitivity 0 = one key for the song.
+  // Returns { keys: [pc per chord], segments: [{from, to, key}] } (indices into `chords`).
+  function segmentKeys(chords, sensitivity) {
+    const n = chords.length;
+    if (!n) return { keys: [], segments: [] };
+    const runs = (arr) => {
+      const out = [];
+      arr.forEach((k, i) => (out.length && out[out.length - 1].key === k ? (out[out.length - 1].to = i) : out.push({ from: i, to: i, key: k })));
+      return out;
+    };
+    if (!sensitivity) {
+      const k = detectKey(chords);
+      const keys = chords.map(() => k);
+      return { keys, segments: runs(keys) };
+    }
+
+    // Collapse consecutive repeats (Chordify prints one cell per beat) so a long-held
+    // chord counts once, not once per beat.
+    const ev = [], evOf = [];
+    for (const c of chords) {
+      if (!ev.length || !sameChord(ev[ev.length - 1], c)) ev.push(c);
+      evOf.push(ev.length - 1);
+    }
+
+    const lam = switchPenalty(sensitivity);
+    const T = ev.length;
+    let prev = Array.from({ length: 12 }, (_, k) => chordFit(ev[0], k) + (isTonic(ev[0], k) ? SEG_START_BONUS : 0));
+    const back = [];
+    for (let t = 1; t < T; t++) {
+      let bj = 0;
+      for (let j = 1; j < 12; j++) if (prev[j] > prev[bj]) bj = j;
+      const cur = new Array(12), bp = new Array(12);
+      for (let k = 0; k < 12; k++) {
+        const stay = prev[k], sw = prev[bj] - lam;
+        if (stay >= sw) { cur[k] = stay + chordFit(ev[t], k); bp[k] = k; }
+        else { cur[k] = sw + chordFit(ev[t], k); bp[k] = bj; }
+      }
+      back.push(bp);
+      prev = cur;
+    }
+    let last = 0, lastScore = -Infinity;
+    for (let k = 0; k < 12; k++) {
+      const sc = prev[k] + (isTonic(ev[T - 1], k) ? SEG_END_BONUS : 0);
+      if (sc > lastScore) { lastScore = sc; last = k; }
+    }
+    const path = new Array(T);
+    path[T - 1] = last;
+    for (let t = T - 1; t >= 1; t--) path[t - 1] = back[t - 1][path[t]];
+
+    // absorb blips shorter than MIN_SEGMENT_EVENTS into a neighbouring key
+    for (;;) {
+      const r = runs(path);
+      const i = r.findIndex((x) => r.length > 1 && x.to - x.from + 1 < MIN_SEGMENT_EVENTS);
+      if (i < 0) break;
+      const target = r[i > 0 ? i - 1 : i + 1].key;
+      for (let t = r[i].from; t <= r[i].to; t++) path[t] = target;
+    }
+
+    const keys = chords.map((_, i) => path[evOf[i]]);
+    return { keys, segments: runs(keys) };
+  }
+
+  // "G → Ab → G"
+  function keyLabel(segments) {
+    const names = [];
+    for (const sg of segments) {
+      const n = KEY_NAMES[sg.key];
+      if (names[names.length - 1] !== n) names.push(n);
+    }
+    return names.length > 4 ? names.slice(0, 4).join(' → ') + ' …' : names.join(' → ');
   }
 
   // ---- plain-text chord sheets -------------------------------------------------
@@ -132,24 +233,29 @@
     return out;
   }
 
-  function convertLine(line, key, mode) {
+  function convertLine(line, nextKey, mode) {
     const a = analyzeLine(line);
     if (!a) return line;
     let out = line.slice(0, a.toks[0].start);
     a.toks.forEach((t, i) => {
       if (i > 0) out += ' '.repeat(Math.max(1, t.start - out.length)); // keep original columns
       const c = i >= a.skip ? a.cls[i - a.skip] : null;
-      out += c && c.chord ? c.lead + render(c.chord, key, mode) + c.trail : t.text;
+      out += c && c.chord ? c.lead + render(c.chord, nextKey(), mode) + c.trail : t.text;
     });
     const last = a.toks[a.toks.length - 1];
     out = out.padEnd(last.end, '\u00a0'); // never end up shorter than the original
     return out + line.slice(last.end);
   }
 
-  const convertText = (text, key, mode) =>
-    text.split('\n').map((l) => convertLine(l, key, mode)).join('\n');
+  // key: one pitch class for every chord, or an array with one pitch class per chord
+  // (in reading order) when the song changes key.
+  function convertText(text, key, mode) {
+    let i = 0;
+    const nextKey = Array.isArray(key) ? () => key[i++] : () => key;
+    return text.split('\n').map((l) => convertLine(l, nextKey, mode)).join('\n');
+  }
 
-  const api = { KEY_NAMES, parseChord, render, detectKey, extractChords, convertText };
+  const api = { KEY_NAMES, parseChord, render, detectKey, segmentKeys, keyLabel, extractChords, convertText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ChordTheory = api;
 })(typeof self !== 'undefined' ? self : this);

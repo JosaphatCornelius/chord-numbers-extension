@@ -3,7 +3,7 @@
   if (window.__chordNumbersLoaded) return; // popup "Convert this page" may inject twice
   window.__chordNumbersLoaded = true;
 
-  const { KEY_NAMES, parseChord, render, detectKey, extractChords, convertText } = self.ChordTheory;
+  const { KEY_NAMES, parseChord, render, segmentKeys, keyLabel, extractChords, convertText } = self.ChordTheory;
 
   // Text-sheet sites: JRChord & co. use <pre>/<code>, Ultimate Guitar wraps chords in span[data-name].
   // If a site changes markup, tweak this one line.
@@ -12,12 +12,13 @@
   const CELL_MODE = /(^|\.)chordify\.net$/.test(location.hostname);
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT']);
 
-  const DEFAULTS = { mode: 'nashville', key: 'auto' }; // mode: nashville | roman | off
+  // mode: nashville | roman | off.  key: 'auto' or 0-11.  sensitivity: 0 (one key) .. 10 (catch every key change)
+  const DEFAULTS = { mode: 'nashville', key: 'auto', sensitivity: 5 };
   const MODE_CYCLE = ['nashville', 'roman', 'off'];
   const MODE_LABEL = { nashville: 'Numbers', roman: 'Roman', off: 'Names' };
 
   let settings = { ...DEFAULTS };
-  let detectedKey = null;
+  let detectedLabel = ''; // e.g. "G → Ab"
   let badge = null;
   let timer = null;
   let paused = false;
@@ -25,10 +26,20 @@
   const store = new WeakMap();
 
   const effectiveMode = () => (paused ? 'off' : settings.mode);
-  const pickKey = (chords) => {
-    detectedKey = detectKey(chords);
-    return settings.key === 'auto' ? detectedKey : Number(settings.key);
-  };
+
+  // One key per chord. A key picked in the popup pins the whole song; "Auto" detects the
+  // key and, when sensitivity > 0, where the song changes key.
+  function resolveKeys(chords) {
+    let r;
+    if (settings.key !== 'auto') {
+      const k = Number(settings.key);
+      r = { keys: chords.map(() => k), segments: chords.length ? [{ from: 0, to: chords.length - 1, key: k }] : [] };
+    } else {
+      r = segmentKeys(chords, Number(settings.sensitivity) || 0);
+    }
+    detectedLabel = r.segments.length ? keyLabel(r.segments) : '';
+    return r;
+  }
 
   // ---------- text-sheet mode (JRChord, Ultimate Guitar, "Convert this page") ----------
   function collectTextNodes() {
@@ -54,17 +65,22 @@
       if (rec.chords.length) entries.push({ node, rec });
     }
 
-    const key = pickKey(entries.flatMap((e) => e.rec.chords));
+    const { keys, segments } = resolveKeys(entries.flatMap((e) => e.rec.chords));
     const mode = effectiveMode();
+    let idx = 0;
     for (const { node, rec } of entries) {
-      const out = mode !== 'off' && key != null ? convertText(rec.orig, key, mode) : rec.orig;
+      const ks = keys.slice(idx, idx + rec.chords.length); // this node's chords, in order
+      idx += rec.chords.length;
+      const out = mode !== 'off' && ks.length ? convertText(rec.orig, ks, mode) : rec.orig;
       if (node.nodeValue !== out) node.nodeValue = out;
       rec.out = out;
-      // UG: hover a converted chord to see its real name
+      // UG: hover a converted chord to see its real name (and its key, if the song changes key)
       const el = node.parentElement;
-      if (el && el.hasAttribute('data-name')) el.title = out !== rec.orig ? rec.orig.trim() : '';
+      if (el && el.hasAttribute('data-name')) {
+        el.title = out !== rec.orig ? rec.orig.trim() + (segments.length > 1 ? ` (key ${KEY_NAMES[ks[0]]})` : '') : '';
+      }
     }
-    return { count: entries.length, key };
+    return { count: entries.length };
   }
 
   // ---------- cell mode (Chordify) ----------
@@ -120,7 +136,7 @@
     return best ? cells.filter((c) => best.contains(c)) : cells;
   }
 
-  function setCell(el, label) {
+  function setCell(el, label, note) {
     if (label == null) {
       if (el.hasAttribute('data-nn')) {
         el.removeAttribute('data-nn');
@@ -134,23 +150,24 @@
       el.style.setProperty('--nn-fs', fs && parseFloat(fs) > 0 ? fs : '14px');
     }
     if (el.getAttribute('data-nn') !== label) el.setAttribute('data-nn', label);
-    el.title = el.textContent.trim(); // hover = real chord name
+    el.title = el.textContent.trim() + (note ? ` (key ${note})` : ''); // hover = real chord name
   }
 
   function applyCells() {
     ensureStyle();
     const cells = findCells();
     const parsed = cells.map((el) => parseChord(el.textContent.trim()));
-    const key = pickKey(parsed);
+    const { keys, segments } = resolveKeys(parsed);
     const mode = effectiveMode();
-    cells.forEach((el, i) => setCell(el, mode !== 'off' && key != null ? render(parsed[i], key, mode) : null));
-    return { count: cells.length, key };
+    cells.forEach((el, i) =>
+      setCell(el, mode !== 'off' ? render(parsed[i], keys[i], mode) : null, segments.length > 1 ? KEY_NAMES[keys[i]] : ''));
+    return { count: cells.length };
   }
 
   // ---------- shared ----------
   function apply() {
-    const { count, key } = CELL_MODE ? applyCells() : applyText();
-    updateBadge(count, key);
+    const { count } = CELL_MODE ? applyCells() : applyText();
+    updateBadge(count);
   }
 
   function schedule() {
@@ -158,7 +175,7 @@
     timer = setTimeout(apply, 150);
   }
 
-  function updateBadge(count, key) {
+  function updateBadge(count) {
     if (!count || paused) { if (badge) badge.style.display = 'none'; return; }
     if (!badge) {
       badge = document.createElement('div');
@@ -176,7 +193,7 @@
       document.body.appendChild(badge);
     }
     badge.style.display = '';
-    const text = `${MODE_LABEL[settings.mode]} · Key ${key == null ? '?' : KEY_NAMES[key]}`;
+    const text = `${MODE_LABEL[settings.mode]} · Key ${detectedLabel || '?'}`;
     if (badge.textContent !== text) badge.textContent = text;
   }
 
@@ -188,7 +205,7 @@
   chrome.runtime.onMessage.addListener((msg, _sender, send) => {
     if (!msg) return;
     if (msg.type === 'setPaused') { paused = !!msg.paused; apply(); }
-    if (msg.type === 'getInfo' || msg.type === 'setPaused') send({ detectedKey, paused });
+    if (msg.type === 'getInfo' || msg.type === 'setPaused') send({ keyLabel: detectedLabel, paused });
   });
 
   // Only re-scan when something chord-related changed. Chordify updates timers and the
