@@ -35,7 +35,8 @@ After:   6m    4   1   2m    6m    5
 ```
 
 * Click the badge in the corner of the page to cycle between Numbers, Roman and original chord names.
-* Use the popup to pick the display style or override the detected key.
+* Use the popup to pick the display style or pin a key for the whole song.
+* **Key changes:** the "Key changes" slider controls how eagerly the extension notices a modulation (0 = one key for the whole song). Each section is numbered against its own key, so a chorus that lifts a half step still reads `6m 4 1 5`, the same shape as the verse. Intentional borrowing (secondary dominants, tritone subs, passing diminished chords, chords from the parallel minor) is treated as part of the home key, not as a key change. The badge shows the keys it found, e.g. `Key G → Ab`.
 * Use "Turn off for this page" in the popup to pause conversion until you reload the page.
 * Hover a chord on Ultimate Guitar or Chordify to see its real name.
 
