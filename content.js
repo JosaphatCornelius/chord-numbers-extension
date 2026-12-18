@@ -3,12 +3,14 @@
   if (window.__chordNumbersLoaded) return; // popup "Convert this page" may inject twice
   window.__chordNumbersLoaded = true;
 
-  const { KEY_NAMES, detectKey, extractChords, convertText } = self.ChordTheory;
+  const { KEY_NAMES, parseChord, render, detectKey, extractChords, convertText } = self.ChordTheory;
 
-  // Where chords live. Sites with a <pre> text block (JRChord and most Indonesian/
-  // Western chord sites) are covered by 'pre, code'. UG wraps each chord in
-  // span[data-name]. If a site changes markup, tweak this one line.
+  // Text-sheet sites: JRChord & co. use <pre>/<code>, Ultimate Guitar wraps chords in span[data-name].
+  // If a site changes markup, tweak this one line.
   const ROOT_SELECTOR = 'pre, code, span[data-name]';
+  // Chordify has no text sheet: every chord is its own grid cell, handled by the cell finder below.
+  const CELL_MODE = /(^|\.)chordify\.net$/.test(location.hostname);
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT']);
 
   const DEFAULTS = { mode: 'nashville', key: 'auto' }; // mode: nashville | roman | off
   const MODE_CYCLE = ['nashville', 'roman', 'off'];
@@ -19,9 +21,16 @@
   let badge = null;
   let timer = null;
   let paused = false;
-  // text node -> { orig, out, chords }
+  // text node -> { orig, out, chords }   (text-sheet mode only)
   const store = new WeakMap();
 
+  const effectiveMode = () => (paused ? 'off' : settings.mode);
+  const pickKey = (chords) => {
+    detectedKey = detectKey(chords);
+    return settings.key === 'auto' ? detectedKey : Number(settings.key);
+  };
+
+  // ---------- text-sheet mode (JRChord, Ultimate Guitar, "Convert this page") ----------
   function collectTextNodes() {
     const seen = new Set();
     for (const root of document.querySelectorAll(ROOT_SELECTOR)) {
@@ -31,7 +40,7 @@
     return [...seen]; // Set keeps insertion order ~ document order
   }
 
-  function apply() {
+  function applyText() {
     const entries = [];
     for (const node of collectTextNodes()) {
       const cur = node.nodeValue;
@@ -45,11 +54,8 @@
       if (rec.chords.length) entries.push({ node, rec });
     }
 
-    const all = entries.flatMap((e) => e.rec.chords);
-    detectedKey = detectKey(all);
-    const key = settings.key === 'auto' ? detectedKey : Number(settings.key);
-
-    const mode = paused ? 'off' : settings.mode;
+    const key = pickKey(entries.flatMap((e) => e.rec.chords));
+    const mode = effectiveMode();
     for (const { node, rec } of entries) {
       const out = mode !== 'off' && key != null ? convertText(rec.orig, key, mode) : rec.orig;
       if (node.nodeValue !== out) node.nodeValue = out;
@@ -58,7 +64,93 @@
       const el = node.parentElement;
       if (el && el.hasAttribute('data-name')) el.title = out !== rec.orig ? rec.orig.trim() : '';
     }
-    updateBadge(entries.length, key);
+    return { count: entries.length, key };
+  }
+
+  // ---------- cell mode (Chordify) ----------
+  // We never edit the page's text (its framework owns it). Instead we put the converted
+  // label in a data-nn attribute and let CSS hide the original and draw the label via ::after.
+  // The original text stays in the DOM, so detection is stateless and transpose just works.
+  function ensureStyle() {
+    if (document.getElementById('chord-numbers-style')) return;
+    const s = document.createElement('style');
+    s.id = 'chord-numbers-style';
+    s.textContent =
+      '[data-nn]{font-size:0!important}' +
+      '[data-nn]>*{display:none!important}' +
+      '[data-nn]::after{content:attr(data-nn);font-size:var(--nn-fs,14px)}';
+    document.head.appendChild(s);
+  }
+
+  const textIsChord = (el) => !!parseChord(el.textContent.trim());
+
+  function findCells() {
+    const cells = new Set();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const p = n.parentElement;
+      if (!p || SKIP_TAGS.has(p.tagName) || (badge && badge.contains(p))) continue;
+      const t = n.nodeValue.trim();
+      // the first piece of a cell (the "F" of "Fₘ⁷") must parse on its own
+      if (!t || !parseChord(t)) continue;
+      // climb to the smallest element whose whole text is exactly one chord
+      let el = p;
+      for (let i = 0; i < 5 && el.parentElement && el.parentElement !== document.body && textIsChord(el.parentElement); i++) {
+        el = el.parentElement;
+      }
+      if (textIsChord(el)) cells.add(el);
+    }
+    return keepDominant([...cells]);
+  }
+
+  // The song grid holds almost all chord cells on the page. Keep only cells inside the
+  // deepest container that holds >= 60% of them, so the header chord list, the "Key" field
+  // and the chord-diagram panel stay as real chord names.
+  function keepDominant(cells) {
+    if (cells.length < 4) return cells;
+    const count = new Map();
+    for (const c of cells) for (let a = c.parentElement; a; a = a.parentElement) count.set(a, (count.get(a) || 0) + 1);
+    let best = null, bestDepth = -1;
+    for (const [a, k] of count) {
+      if (k < cells.length * 0.6) continue;
+      let d = 0;
+      for (let x = a; x; x = x.parentElement) d++;
+      if (d > bestDepth) { best = a; bestDepth = d; }
+    }
+    return best ? cells.filter((c) => best.contains(c)) : cells;
+  }
+
+  function setCell(el, label) {
+    if (label == null) {
+      if (el.hasAttribute('data-nn')) {
+        el.removeAttribute('data-nn');
+        el.removeAttribute('title');
+        el.style.removeProperty('--nn-fs');
+      }
+      return;
+    }
+    if (!el.hasAttribute('data-nn')) {
+      const fs = getComputedStyle(el).fontSize;
+      el.style.setProperty('--nn-fs', fs && parseFloat(fs) > 0 ? fs : '14px');
+    }
+    if (el.getAttribute('data-nn') !== label) el.setAttribute('data-nn', label);
+    el.title = el.textContent.trim(); // hover = real chord name
+  }
+
+  function applyCells() {
+    ensureStyle();
+    const cells = findCells();
+    const parsed = cells.map((el) => parseChord(el.textContent.trim()));
+    const key = pickKey(parsed);
+    const mode = effectiveMode();
+    cells.forEach((el, i) => setCell(el, mode !== 'off' && key != null ? render(parsed[i], key, mode) : null));
+    return { count: cells.length, key };
+  }
+
+  // ---------- shared ----------
+  function apply() {
+    const { count, key } = CELL_MODE ? applyCells() : applyText();
+    updateBadge(count, key);
   }
 
   function schedule() {
@@ -99,7 +191,24 @@
     if (msg.type === 'getInfo' || msg.type === 'setPaused') send({ detectedKey, paused });
   });
 
-  new MutationObserver(schedule).observe(document.body, {
-    childList: true, subtree: true, characterData: true
-  });
+  // Only re-scan when something chord-related changed. Chordify updates timers and the
+  // playhead constantly; re-scanning the whole page for those would be wasteful.
+  function chordNearby(node) {
+    if (store.has(node)) return true;
+    if (parseChord((node.nodeValue || '').trim())) return true;
+    let el = node.parentElement;
+    for (let i = 0; i < 3 && el; i++, el = el.parentElement) if (textIsChord(el)) return true;
+    return false;
+  }
+
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'characterData') {
+        if (chordNearby(r.target)) return schedule();
+      } else if (r.addedNodes.length || r.removedNodes.length) {
+        if (r.addedNodes.length === 1 && r.addedNodes[0] === badge) continue;
+        return schedule();
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
 })();

@@ -10,7 +10,9 @@
       "matches": [
         "https://tabs.ultimate-guitar.com/*",
         "https://www.jrchord.com/*",
-        "https://jrchord.com/*"
+        "https://jrchord.com/*",
+        "https://chordify.net/*",
+        "https://www.chordify.net/*"
       ],
       "js": ["theory.js", "content.js"],
       "run_at": "document_idle"
